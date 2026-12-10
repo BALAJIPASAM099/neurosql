@@ -1,5 +1,6 @@
 # NeuroSQL – Intelligent Database Querying using Natural Language
 
+**Live Demo:** [https://neurosql-mme3.onrender.com](https://neurosql-mme3.onrender.com)  
 **Repository:** [https://github.com/BALAJIPASAM099/neurosql](https://github.com/BALAJIPASAM099/neurosql)
 
 [![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/BALAJIPASAM099/neurosql)
