@@ -1,0 +1,104 @@
+{% extends 'base.html' %}
+{% block title %}Practice Labs · NeuroSQL{% endblock %}
+{% block head %}
+<style>
+  .lab-grid { display: grid; gap: 16px; }
+  .lab-tables { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+  .topic { border-top: 1px solid var(--border); }
+  .topic > summary { cursor: pointer; padding: 10px 2px; font-weight: 600; font-size: 14px; list-style: none; display: flex; justify-content: space-between; align-items: center; }
+  .topic > summary::-webkit-details-marker { display: none; }
+  .q-list { display: flex; flex-direction: column; gap: 6px; padding: 0 0 12px; }
+  .q-btn { text-align: left; border: 1px solid var(--border); background: var(--surface); color: var(--text-2); border-radius: 10px; padding: 9px 12px; font-size: 13.5px; cursor: pointer; transition: border-color .15s, color .15s; }
+  .q-btn:hover { border-color: var(--border-strong); color: var(--text); }
+  .cover { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; }
+</style>
+{% endblock %}
+{% block body %}
+{% include 'layout/sidebar.html' %}
+<main class="page">
+  <div class="page-inner">
+    <div class="page-header">
+      <div>
+        <p class="eyebrow">Learn</p>
+        <h1 class="page-title">Practice Labs</h1>
+        <p class="page-subtitle">Four ready-made databases for practising SQL. Each one is your own private copy, so experiment freely and reset anytime.</p>
+        <div class="cover">
+          {% for t in topic_summary %}<span class="badge badge-neutral">{{ t }}</span>{% endfor %}
+        </div>
+      </div>
+    </div>
+
+    <div id="labs" class="lab-grid"><div class="loading-row"><span class="spinner"></span>Loading…</div></div>
+  </div>
+</main>
+{% endblock %}
+{% block scripts %}
+<script>
+let labs = [];
+
+document.addEventListener('DOMContentLoaded', () => {
+  document.getElementById('labs').addEventListener('click', onClick);
+  load();
+});
+
+async function load() {
+  const { ok, data } = await apiJson('/api/practice');
+  const el = document.getElementById('labs');
+  if (!ok || !data.labs) { reportError(data, 'Could not load practice labs'); el.innerHTML = ''; return; }
+  labs = data.labs;
+  el.innerHTML = labs.map(render).join('');
+}
+
+function render(lab) {
+  const total = lab.topics.reduce((n, t) => n + t.questions.length, 0);
+  return `
+  <section class="card" data-lab="${esc(lab.key)}">
+    <div class="card-header" style="flex-wrap:wrap;gap:10px;">
+      <div class="row" style="flex-wrap:wrap;">
+        <h2 class="card-title">${esc(lab.title)}</h2>
+        ${lab.added ? '<span class="badge badge-success">Ready</span>' : ''}
+        <span class="badge badge-neutral">${lab.topics.length} topics · ${total} questions</span>
+      </div>
+      <div class="row">
+        ${lab.added ? '<button type="button" class="btn btn-ghost btn-sm" data-action="reset">Reset data</button>' : ''}
+        <button type="button" class="btn btn-primary btn-sm" data-action="open">${lab.added ? 'Open in Query' : 'Add to my connections'}</button>
+      </div>
+    </div>
+    <div class="card-body">
+      <p class="muted" style="margin:0;">${esc(lab.blurb)}</p>
+      ${lab.added ? `<div class="lab-tables">${lab.tables.map(t => `<span class="badge badge-neutral mono">${esc(t.table)} · ${t.rows.toLocaleString()}</span>`).join('')}</div>` : ''}
+      <div style="margin-top:14px;">
+        ${lab.topics.map(t => `
+          <details class="topic">
+            <summary>${esc(t.topic)}<span class="small muted">${t.questions.length}</span></summary>
+            <div class="q-list">${t.questions.map(q => `<button type="button" class="q-btn" data-action="ask" data-q="${esc(q)}">${esc(q)}</button>`).join('')}</div>
+          </details>`).join('')}
+      </div>
+    </div>
+  </section>`;
+}
+
+async function activate(key, action = 'add') {
+  const { ok, data } = await apiJson(`/api/practice/${encodeURIComponent(key)}/${action}`, { method: 'POST' });
+  if (!ok || data.success === false) { reportError(data, 'Could not set up the lab'); return false; }
+  return true;
+}
+
+async function onClick(e) {
+  const btn = e.target.closest('[data-action]');
+  if (!btn) return;
+  const key = btn.closest('[data-lab]').dataset.lab;
+  const action = btn.dataset.action;
+  if (action === 'open' || action === 'ask') {
+    btn.disabled = true;
+    if (!await activate(key)) { btn.disabled = false; return; }
+    if (action === 'ask') sessionStorage.setItem('prefill_question', btn.dataset.q);
+    location.href = '/query';
+  } else if (action === 'reset') {
+    if (!await confirmAction({ title: 'Reset this lab?', message: 'Your changes to this practice database will be discarded and the original data restored.', confirmText: 'Reset' })) return;
+    btn.disabled = true;
+    if (await activate(key, 'reset')) { showToast('Lab reset to its original data'); load(); } else btn.disabled = false;
+  }
+}
+</script>
+{% endblock %}

@@ -1,0 +1,115 @@
+{% extends 'base.html' %}
+{% block title %}Datasets · NeuroSQL{% endblock %}
+{% block head %}
+<style>
+  .drop { border: 2px dashed var(--border); border-radius: 12px; padding: 36px 20px; text-align: center; cursor: pointer; transition: border-color .15s, background .15s; }
+  .drop:hover, .drop.over { border-color: var(--primary, #6366f1); background: color-mix(in srgb, var(--primary, #6366f1) 6%, transparent); }
+  .drop input { display: none; }
+  .ds-cols { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
+  .ds-side { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
+  @media (max-width: 640px) { .list-item { flex-wrap: wrap; } .ds-side { width: 100%; justify-content: flex-end; } }
+</style>
+{% endblock %}
+{% block body %}
+{% include 'layout/sidebar.html' %}
+<main class="page">
+  <div class="page-inner">
+    <div class="page-header">
+      <div>
+        <p class="eyebrow">Database</p>
+        <div class="row">
+          <h1 class="page-title">Datasets</h1>
+          <span id="dsCount" class="badge badge-neutral" hidden></span>
+        </div>
+        <p class="page-subtitle">Upload a CSV or Excel file and ask questions about it in plain English.</p>
+      </div>
+    </div>
+
+    <section class="card" style="margin-bottom:16px;">
+      <div class="card-body">
+        <label id="drop" class="drop" for="fileInput">
+          <input id="fileInput" type="file" accept=".csv,.xlsx" />
+          <p class="list-title" style="margin:0;">Drop a .csv or .xlsx file here, or click to browse</p>
+          <p class="small muted" style="margin:6px 0 0;">Up to 5 MB · 100,000 rows · 100 columns. The first row must be the column names.</p>
+        </label>
+        <div id="uploadStatus" class="small muted" style="margin-top:10px;" aria-live="polite"></div>
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="card-header"><h2 class="card-title">Your tables</h2></div>
+      <div id="dsList" class="list"><div class="loading-row"><span class="spinner"></span>Loading…</div></div>
+    </section>
+  </div>
+</main>
+{% endblock %}
+{% block scripts %}
+<script>
+const MAX_BYTES = 5 * 1024 * 1024;
+
+document.addEventListener('DOMContentLoaded', () => {
+  const drop = document.getElementById('drop'), input = document.getElementById('fileInput');
+  input.addEventListener('change', () => input.files[0] && upload(input.files[0]));
+  ['dragenter', 'dragover'].forEach(ev => drop.addEventListener(ev, e => { e.preventDefault(); drop.classList.add('over'); }));
+  ['dragleave', 'drop'].forEach(ev => drop.addEventListener(ev, e => { e.preventDefault(); drop.classList.remove('over'); }));
+  drop.addEventListener('drop', e => e.dataTransfer.files[0] && upload(e.dataTransfer.files[0]));
+  document.getElementById('dsList').addEventListener('click', onListClick);
+  load();
+});
+
+async function upload(file) {
+  const status = document.getElementById('uploadStatus');
+  if (file.size > MAX_BYTES) { status.textContent = ''; showToast('That file is larger than 5 MB.', 'error'); return; }
+  const body = new FormData(); body.append('file', file);
+  status.innerHTML = '<span class="spinner"></span> Importing…';
+  const res = await fetch('/api/datasets', { method: 'POST', body, headers: { Accept: 'application/json' } });
+  let data = {}; try { data = await res.json(); } catch (_) {}
+  status.textContent = '';
+  document.getElementById('fileInput').value = '';
+  if (!res.ok || !data.success) { reportError(data, 'Upload failed'); return; }
+  showToast(`Imported “${data.table}” (${data.row_count.toLocaleString()} rows)`);
+  load();
+}
+
+async function load() {
+  const { ok, data } = await apiJson('/api/datasets');
+  const el = document.getElementById('dsList'), count = document.getElementById('dsCount');
+  if (!ok || !data.datasets) { reportError(data, 'Could not load datasets'); el.innerHTML = ''; return; }
+  count.hidden = !data.datasets.length; count.textContent = data.datasets.length;
+  if (!data.datasets.length) {
+    el.innerHTML = `<div class="empty-state"><p class="title">No datasets yet</p><p class="desc">Upload a file above to create your first table.</p></div>`;
+    return;
+  }
+  el.innerHTML = data.datasets.map(d => `
+    <div class="list-item" data-table="${esc(d.table)}">
+      <div class="grow">
+        <div class="list-title">${esc(d.table)}</div>
+        <div class="list-meta">${d.row_count.toLocaleString()} rows · ${d.columns.length} columns</div>
+        <div class="ds-cols">${d.columns.slice(0, 12).map(c => `<span class="badge badge-neutral mono">${esc(c)}</span>`).join('')}${d.columns.length > 12 ? `<span class="small muted">+${d.columns.length - 12} more</span>` : ''}</div>
+      </div>
+      <div class="ds-side">
+        <button type="button" class="btn btn-primary btn-sm" data-action="ask">Ask a question</button>
+        <button type="button" class="btn-icon danger" data-action="delete" aria-label="Delete ${esc(d.table)}" data-tooltip="Delete">
+          <svg width="16" height="16" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.87 12.14A2 2 0 0116.14 21H7.86a2 2 0 01-1.99-1.86L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"/></svg>
+        </button>
+      </div>
+    </div>`).join('');
+}
+
+async function onListClick(e) {
+  const btn = e.target.closest('[data-action]');
+  if (!btn) return;
+  const table = btn.closest('[data-table]').dataset.table;
+  if (btn.dataset.action === 'ask') {
+    sessionStorage.setItem('prefill_question', `Show 10 rows from ${table}`);
+    location.href = '/query';
+  } else if (btn.dataset.action === 'delete') {
+    if (!await confirmAction({ title: `Delete “${table}”?`, message: 'The table and its data will be removed.', confirmText: 'Delete' })) return;
+    const { ok, data } = await apiJson(`/api/datasets/${encodeURIComponent(table)}`, { method: 'DELETE' });
+    if (!ok || (data && data.success === false)) { reportError(data, 'Could not delete'); return; }
+    showToast('Dataset deleted', 'info');
+    load();
+  }
+}
+</script>
+{% endblock %}

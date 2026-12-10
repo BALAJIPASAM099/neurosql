@@ -1,0 +1,28 @@
+# Render Blueprint: New + > Blueprint > pick this repo.
+# One free web service + one free Postgres (accounts and history live there,
+# so they survive redeploys; Render's free web disk is ephemeral).
+services:
+  - type: web
+    name: neurosql
+    runtime: python
+    plan: free
+    buildCommand: pip install -r backend/requirements.txt
+    startCommand: gunicorn --chdir backend run:app --workers 1 --threads 4 --timeout 120 --bind 0.0.0.0:$PORT --access-logfile -
+    healthCheckPath: /healthz
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.11.9
+      - key: FLASK_ENV
+        value: production
+      - key: SECRET_KEY
+        generateValue: true
+      - key: GEMINI_API_KEY
+        sync: false          # paste it in the Render dashboard, never in git
+      - key: DATABASE_URL
+        fromDatabase:
+          name: neurosql-db
+          property: connectionString
+
+databases:
+  - name: neurosql-db
+    plan: free
